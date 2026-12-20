@@ -1,6 +1,6 @@
-import { key, normalizeName, normalizeSearchName, ordered, project, ranks, missingTaxonomy, parseBackup, backupSummary } from './model.mjs?v=15';
-import { migrateLocal, openDatabase, operation, putEntries, readEntries, readLegacyCloud, saveTaxonomyCandidates, readTaxonomyLookup, writeTaxonomyLookup } from './storage.mjs?v=15';
-import { lookup, ocrWorker, readSign, speciesPhoto } from './recognition.mjs?v=15';
+import { key, normalizeName, normalizeSearchName, ordered, project, ranks, missingTaxonomy, parseBackup, backupSummary } from './model.mjs?v=16';
+import { migrateLocal, openDatabase, operation, putEntries, readEntries, readLegacyCloud, saveTaxonomyCandidates, readTaxonomyLookup, writeTaxonomyLookup } from './storage.mjs?v=16';
+import { lookup, ocrWorker, readSign, speciesPhoto } from './recognition.mjs?v=16';
 
 const $ = id => document.getElementById(id);
 const nodes = (selector, root = document) => [...root.querySelectorAll(selector)];

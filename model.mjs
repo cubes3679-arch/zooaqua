@@ -103,7 +103,14 @@ export function project(entries) {
     addValue(item.labels, [record.order, record.family].filter(Boolean).join(' / '));
   }
 
-  for (const entry of entries.filter(item => item.kind === 'legacy')) {
+  const legacyEntries = entries.filter(item => item.kind === 'legacy');
+  const latestRecords = new Map();
+  for (const entry of legacyEntries) {
+    if (entry.collection !== 'records') continue;
+    const prev = latestRecords.get(entry.record.id);
+    if (!prev || String(entry.record.updatedAt ?? '') >= String(prev.record.updatedAt ?? '')) latestRecords.set(entry.record.id, entry);
+  }
+  for (const entry of legacyEntries.filter(item => item.collection !== 'records' || String(item.record.updatedAt ?? '') >= String(latestRecords.get(item.record.id).record.updatedAt ?? ''))) {
     const { collection, record } = entry;
     if (collection === 'records') {
       const item = animal(record.animalName);
