@@ -1,4 +1,4 @@
-import { normalizeName, normalizeSearchName } from './model.mjs?v=23';
+import { normalizeName, normalizeSearchName } from './model.mjs?v=24';
 
 const groups = {
   Mammalia: '哺乳類', Aves: '鳥類', Reptilia: '爬虫類', Amphibia: '両生類',
@@ -17,7 +17,7 @@ const scientificAliases = new Map([
   ['ウサギ(秋田大型種)', 'Oryctolagus cuniculus'],
   ['カバ', 'Hippopotamus amphibius'],
   ['ジェフロイクモザル', 'Ateles geoffroyi'],
-  ['対州馬', 'Equus ferus caballus'],
+  ['対州馬', 'Equus caballus'],
 ]);
 
 const searches = new Map();
