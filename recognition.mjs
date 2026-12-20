@@ -1,4 +1,4 @@
-import { normalizeName, normalizeSearchName } from './model.mjs?v=26';
+import { normalizeName, normalizeSearchName } from './model.mjs?v=27';
 
 const groups = {
   Mammalia: '哺乳類', Aves: '鳥類', Reptilia: '爬虫類', Amphibia: '両生類',
@@ -69,7 +69,7 @@ async function lookupTaxon(query) {
   let ids = scientificAlias ? [] : matchingIds(candidates, query, normalizeName);
   const variantMatch = !ids.length;
   let nearNames = [];
-  if (variantMatch && /[ぁ-ゖァ-ヺ一-龯]/.test(query)) {
+  if (variantMatch && !scientificAlias && /[ぁ-ゖァ-ヺ一-龯]/.test(query)) {
     const canonical = normalizeSearchName(query);
     const variants = new Set([canonical, canonical.replaceAll('ニホン', '日本')]);
     variants.delete(query);
