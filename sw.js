@@ -1,4 +1,4 @@
-const CACHE = 'zooaqua-guide-v13';
+const CACHE = 'zooaqua-guide-v14';
 const FILES = [
   './', './index.html', './guide.css', './guide.mjs', './model.mjs', './storage.mjs',
   './recognition.mjs', './manifest.json', './icon-192.svg',
