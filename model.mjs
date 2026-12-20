@@ -116,7 +116,7 @@ export function project(entries) {
       const item = animal(record.animalName);
       for (const field of Object.keys(ranks)) {
         item.variants[field] ??= [];
-        addValue(item.variants[field], record[field]);
+        addValue(item.variants[field], record[field] === 'クジラ偶蹄目' ? '偶蹄目' : record[field]);
       }
       const observations = oldObservations(record);
       observations.forEach(row => observe(item, row));

@@ -1,4 +1,4 @@
-import { legacyRows, sources, key, normalizeName, missingTaxonomy, project, ranks } from './model.mjs?v=27';
+import { legacyRows, sources, key, normalizeName, missingTaxonomy, project, ranks } from './model.mjs?v=28';
 
 export function openDatabase() {
   return new Promise((resolve, reject) => {

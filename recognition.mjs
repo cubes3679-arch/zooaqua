@@ -1,4 +1,4 @@
-import { normalizeName, normalizeSearchName } from './model.mjs?v=27';
+import { normalizeName, normalizeSearchName } from './model.mjs?v=28';
 
 const groups = {
   Mammalia: '哺乳類', Aves: '鳥類', Reptilia: '爬虫類', Amphibia: '両生類',
