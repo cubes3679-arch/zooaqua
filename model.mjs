@@ -67,9 +67,10 @@ export function project(entries) {
   const facilities = new Map();
   const visits = new Map();
   const unresolved = [];
-  const animal = name => fillMap(animals, normalizeName(name), () => ({
+  const aliases = { 'ピグミーゴート': 'ヤギ（ピグミーゴート）', 'ホルスタイン': 'ウシ（ホルスタイン）' };
+  const animal = rawName => { const name = aliases[rawName] ?? rawName; return fillMap(animals, normalizeName(name), () => ({
     id: normalizeName(name), name, taxonomy: {}, variants: {}, observations: new Map(), photo: null,
-  }));
+  })); };
   const facility = (name, type) => {
     const item = fillMap(facilities, normalizeName(name), () => ({
       id: normalizeName(name), name, types: [], notes: [], visits: new Map(),
@@ -95,8 +96,9 @@ export function project(entries) {
   }
   function miss(record) {
     const session = visit(record);
-    const id = normalizeName(record.animalName);
-    const item = fillMap(session.missed, id, () => ({ name: record.animalName, notes: [], labels: [] }));
+    const name = aliases[record.animalName] ?? record.animalName;
+    const id = normalizeName(name);
+    const item = fillMap(session.missed, id, () => ({ name, notes: [], labels: [] }));
     addValue(item.notes, record.notes);
     addValue(item.labels, [record.order, record.family].filter(Boolean).join(' / '));
   }
@@ -138,6 +140,7 @@ export function project(entries) {
     }
     if (entry.kind === 'photo') animal(entry.animalName).photo = entry.photo;
   }
+  for (const session of visits.values()) for (const id of session.animals.keys()) session.missed.delete(id);
   return { animals, facilities, visits, unresolved };
 }
 
