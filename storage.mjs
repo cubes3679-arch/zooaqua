@@ -1,4 +1,4 @@
-import { legacyRows, sources, key, normalizeName, missingTaxonomy, project, ranks } from './model.mjs?v=24';
+import { legacyRows, sources, key, normalizeName, missingTaxonomy, project, ranks } from './model.mjs?v=25';
 
 export function openDatabase() {
   return new Promise((resolve, reject) => {
@@ -97,7 +97,7 @@ export async function readLegacyCloud() {
 
 export function readTaxonomyLookup(name) {
   try {
-    const stored = localStorage.getItem('zooaqua-taxonomy-lookup-v2:' + normalizeName(name));
+    const stored = localStorage.getItem('zooaqua-taxonomy-lookup-v3:' + normalizeName(name));
     return stored === null ? undefined : JSON.parse(stored);
   } catch {
     return undefined;
@@ -106,7 +106,7 @@ export function readTaxonomyLookup(name) {
 
 export function writeTaxonomyLookup(name, result) {
   try {
-    localStorage.setItem('zooaqua-taxonomy-lookup-v2:' + normalizeName(name), JSON.stringify(result));
+    localStorage.setItem('zooaqua-taxonomy-lookup-v3:' + normalizeName(name), JSON.stringify(result));
     return true;
   } catch {
     return false;

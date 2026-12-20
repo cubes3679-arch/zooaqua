@@ -1,4 +1,4 @@
-import { normalizeName, normalizeSearchName } from './model.mjs?v=24';
+import { normalizeName, normalizeSearchName } from './model.mjs?v=25';
 
 const groups = {
   Mammalia: '哺乳類', Aves: '鳥類', Reptilia: '爬虫類', Amphibia: '両生類',
@@ -65,7 +65,7 @@ async function lookupTaxon(query) {
     [taxon.preferred_common_name, taxon.matched_term, taxon.name].some(term => normalize(term) === name)
   )).map(taxon => taxon.id);
   const candidates = await suggest(query);
-  let ids = matchingIds(candidates, query, normalizeName);
+  let ids = scientificAlias ? [] : matchingIds(candidates, query, normalizeName);
   const variantMatch = !ids.length;
   let nearNames = [];
   if (variantMatch && /[ぁ-ゖァ-ヺ一-龯]/.test(query)) {
@@ -75,7 +75,6 @@ async function lookupTaxon(query) {
     const alternatives = await Promise.all([...variants].map(suggest));
     ids = matchingIds(candidates.concat(...alternatives), canonical, normalizeSearchName);
   }
-  const scientificAlias = scientificAliases.get(normalizeSearchName(query));
   if (!ids.length && scientificAlias) {
     const matches = (await suggest(scientificAlias))
       .filter(taxon => taxon.is_active && taxon.name === scientificAlias);
