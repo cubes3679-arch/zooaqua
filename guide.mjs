@@ -962,7 +962,8 @@ $('import-json').onclick = async event => {
   const input = $('import-file');
   const status = $('backup-status');
   const [file] = input.files;
-  if (!file || !db) return;
+  if (!file) { status.textContent = '先にJSONファイルを選んでください。'; return; }
+  if (!db) { status.textContent = '記録を開けていません。アプリを開き直してください。'; return; }
   control.disabled = true;
   input.disabled = true;
   status.textContent = 'JSONを確認しています…';
@@ -986,7 +987,7 @@ $('import-json').onclick = async event => {
   } finally {
     input.value = '';
     input.disabled = false;
-    control.disabled = true;
+    control.disabled = false;
   }
 };
 $('legacy-cloud').onclick = async event => {
