@@ -67,7 +67,7 @@ export function project(entries) {
   const facilities = new Map();
   const visits = new Map();
   const unresolved = [];
-  const aliases = { 'ピグミーゴート': 'ヤギ（ピグミーゴート）', 'ホルスタイン': 'ウシ（ホルスタイン）' };
+  const aliases = { 'ピグミーゴート': 'ヤギ（ピグミーゴート）', 'ホルスタイン': 'ウシ（ホルスタイン）', 'ホンドフクロウ': 'フクロウ', 'テンジクネズミ（モルモット）': 'モルモット', 'モルモット（テンジクネズミ）': 'モルモット' };
   const animal = rawName => { const name = aliases[rawName] ?? rawName; return fillMap(animals, normalizeName(name), () => ({
     id: normalizeName(name), name, taxonomy: {}, variants: {}, observations: new Map(), photo: null,
   })); };
