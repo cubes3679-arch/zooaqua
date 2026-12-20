@@ -1,4 +1,4 @@
-import { normalizeName, normalizeSearchName } from './model.mjs?v=22';
+import { normalizeName, normalizeSearchName } from './model.mjs?v=23';
 
 const groups = {
   Mammalia: '哺乳類', Aves: '鳥類', Reptilia: '爬虫類', Amphibia: '両生類',
@@ -9,6 +9,15 @@ const groups = {
 // Japanese names documented alongside their scientific names by the Ministry of the Environment.
 const scientificAliases = new Map([
   ['アカコンゴウインコ', 'Ara macao'], // https://www.env.go.jp/content/900494416.pdf
+  ['ウシ(ホルスタイン)', 'Bos taurus'],
+  ['ヤギ(ピグミーゴート)', 'Capra hircus'],
+  ['ウサギ(ネザーランドドワーフ)', 'Oryctolagus cuniculus'],
+  ['ウサギ(ホーランドロップ)', 'Oryctolagus cuniculus'],
+  ['ウサギ(ミニレックス)', 'Oryctolagus cuniculus'],
+  ['ウサギ(秋田大型種)', 'Oryctolagus cuniculus'],
+  ['カバ', 'Hippopotamus amphibius'],
+  ['ジェフロイクモザル', 'Ateles geoffroyi'],
+  ['対州馬', 'Equus ferus caballus'],
 ]);
 
 const searches = new Map();
