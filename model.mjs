@@ -150,3 +150,47 @@ export function missingTaxonomy(animal, offered) {
     .map(field => [field, offered[field]])
     .filter(([, value]) => value));
 }
+
+const backupKinds = new Set(['species', 'legacy', 'photo', 'visit', 'missed', 'observation']);
+const isRecord = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const isText = value => typeof value === 'string' && value.trim().length > 0;
+const isOptionalText = value => value === undefined || value === null || typeof value === 'string';
+
+function validBackupEntry(entry) {
+  if (!isRecord(entry) || !isText(entry.id) || !backupKinds.has(entry.kind)) return false;
+  if (entry.kind === 'legacy') {
+    return Object.hasOwn(sources, entry.collection) && isRecord(entry.record);
+  }
+  if (entry.kind === 'species') {
+    return isText(entry.animalName) && isRecord(entry.taxonomy)
+      && Object.values(entry.taxonomy).every(isOptionalText);
+  }
+  if (entry.kind === 'photo') return isText(entry.animalName) && isText(entry.photo);
+  if (!isText(entry.facilityName) || !types.includes(entry.facilityType)
+    || !isText(entry.visitDate) || !isOptionalText(entry.notes)) return false;
+  return entry.kind === 'visit' || isText(entry.animalName);
+}
+
+export function parseBackup(value) {
+  if (!isRecord(value) || value.format !== 'zooaqua-field-guide' || value.version !== 2
+    || !Array.isArray(value.entries) || !value.entries.every(validBackupEntry)) {
+    throw new Error('生き物記録帳のJSONバックアップとして確認できませんでした。');
+  }
+  const entries = [...new Map(value.entries.map(entry => [entry.id, entry])).values()];
+  // Reject data that the current projection cannot read before anything is stored.
+  project(entries);
+  return entries;
+}
+
+export function backupSummary(existing, imported) {
+  const current = new Map(existing.map(entry => [entry.id, JSON.stringify(canonical(entry))]));
+  const summary = { total: imported.length, added: 0, updated: 0, unchanged: 0, missed: 0 };
+  for (const entry of imported) {
+    if (entry.kind === 'missed') summary.missed++;
+    const previous = current.get(entry.id);
+    if (previous === undefined) summary.added++;
+    else if (previous === JSON.stringify(canonical(entry))) summary.unchanged++;
+    else summary.updated++;
+  }
+  return summary;
+}

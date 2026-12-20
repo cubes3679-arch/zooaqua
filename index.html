@@ -121,6 +121,10 @@
     <p>現在の端末の記録と写真をJSONに保存します。</p>
     <button type="button" id="download">JSONを書き出す</button>
     <hr>
+    <p>書き出したJSONを読み込みます。今の記録は消さず、同じIDの記録だけ更新して統合します。見られなかった記録も含まれます。</p>
+    <label>JSONファイル<input type="file" id="import-file" accept="application/json,.json"></label>
+    <button type="button" id="import-json" disabled>JSONを読み込む</button>
+    <hr>
     <p>旧アプリのFirebaseから記録を読み込みます。読み込んだ記録はこの端末に保存されます。</p>
     <button type="button" id="legacy-cloud" class="secondary">Firebaseの旧記録を読み込む</button>
     <p id="backup-status" role="status"></p>

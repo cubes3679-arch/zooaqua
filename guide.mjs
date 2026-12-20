@@ -1,4 +1,4 @@
-import { key, normalizeName, normalizeSearchName, ordered, project, ranks, missingTaxonomy } from './model.mjs';
+import { key, normalizeName, normalizeSearchName, ordered, project, ranks, missingTaxonomy, parseBackup, backupSummary } from './model.mjs';
 import { migrateLocal, openDatabase, operation, putEntries, readEntries, readLegacyCloud, saveTaxonomyCandidates, readTaxonomyLookup, writeTaxonomyLookup } from './storage.mjs';
 import { lookup, ocrWorker, readSign, speciesPhoto } from './recognition.mjs';
 
@@ -952,6 +952,41 @@ $('download').onclick = async () => {
     $('backup-status').textContent = 'JSONを書き出しました。';
   } catch {
     $('backup-status').textContent = 'JSONを書き出せませんでした。';
+  }
+};
+$('import-file').onchange = event => {
+  $('import-json').disabled = !event.currentTarget.files.length;
+};
+$('import-json').onclick = async event => {
+  const control = event.currentTarget;
+  const input = $('import-file');
+  const status = $('backup-status');
+  const [file] = input.files;
+  if (!file || !db) return;
+  control.disabled = true;
+  input.disabled = true;
+  status.textContent = 'JSONを確認しています…';
+  try {
+    const imported = parseBackup(JSON.parse(await file.text()));
+    const summary = backupSummary(entries, imported);
+    const detail = `全${summary.total}件（新規${summary.added}件、更新${summary.updated}件、変更なし${summary.unchanged}件、見られなかった記録${summary.missed}件）`;
+    if (!confirm(`${detail}を読み込みますか？\n今の記録は消えず、同じIDの記録だけ更新されます。`)) {
+      status.textContent = 'JSONの読み込みを中止しました。記録は変更されていません。';
+      return;
+    }
+    try {
+      await commit(imported);
+    } catch {
+      status.textContent = 'JSONを保存できませんでした。もう一度お試しください。';
+      return;
+    }
+    status.textContent = `JSONを読み込みました。${detail}を統合しました。`;
+  } catch {
+    status.textContent = 'JSONを読み込めませんでした。ファイル形式を確認してください。記録は変更されていません。';
+  } finally {
+    input.value = '';
+    input.disabled = false;
+    control.disabled = true;
   }
 };
 $('legacy-cloud').onclick = async event => {

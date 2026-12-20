@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { key, legacyRows, normalizeName, ordered, project, sources } from '../model.mjs';
+import { backupSummary, key, legacyRows, normalizeName, ordered, parseBackup, project, sources } from '../model.mjs';
 import { nameCandidates } from '../recognition.mjs';
 import { operation } from '../storage.mjs';
 
@@ -90,4 +90,26 @@ test('compares original records and history against a private backup', { skip: !
     }
   }
   assert(observations >= [...view.animals.values()].reduce((sum, animal) => sum + animal.observations.size, 0));
+});
+
+test('validates JSON backups, including missed entries, before import', () => {
+  const missed = operation('missed', {
+    facilityName: '水族館A', facilityType: '水族館', visitDate: '2026-06-05', animalName: 'アザラシ', notes: '',
+  });
+  const species = { id: 'species-1', kind: 'species', animalName: 'イルカ', taxonomy: { group: '哺乳類' } };
+  const backup = { format: 'zooaqua-field-guide', version: 2, exportedAt: '2026-06-05T00:00:00.000Z', entries: [missed, species, missed] };
+  const imported = parseBackup(backup);
+  assert.equal(imported.length, 2);
+  assert(project(imported).visits.get(key('水族館A', '2026-06-05')).missed.has('アザラシ'));
+  assert.deepEqual(backupSummary([species, { ...missed, notes: '旧備考' }], imported), {
+    total: 2, added: 0, updated: 1, unchanged: 1, missed: 1,
+  });
+  for (const invalid of [
+    null,
+    { ...backup, format: 'other' },
+    { ...backup, version: 1 },
+    { ...backup, entries: [{ id: 'x', kind: 'unknown' }] },
+    { ...backup, entries: [{ ...missed, facilityType: '植物園' }] },
+    { ...backup, entries: [{ id: 'x', kind: 'legacy', collection: 'unknown', record: {} }] },
+  ]) assert.throws(() => parseBackup(invalid), /確認できませんでした/);
 });
