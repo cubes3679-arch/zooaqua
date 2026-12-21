@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { backupSummary, canonicalName, key, legacyRows, matchesSearch, normalizeName, normalizeSearchName, ordered, parseBackup, project, renameEntries, sources } from '../model.mjs';
+import { backupSummary, canonicalName, key, legacyRows, matchesSearch, editVisitEntries, normalizeName, normalizeSearchName, ordered, parseBackup, project, renameEntries, sources } from '../model.mjs';
 import { nameCandidates } from '../recognition.mjs';
 import { operation } from '../storage.mjs';
 
@@ -161,4 +161,60 @@ test('rejects empty, alias and duplicate names when renaming', () => {
   // 写真を削除した記録（photo: null）を含むバックアップも読み込める。
   const deleted = operation('photo', { animalName: 'イルカ', photo: null });
   assert.equal(parseBackup({ format: 'zooaqua-field-guide', version: 2, entries: [deleted] }).length, 1);
+});
+
+test('edits a visit date, facility and seen/missed lists across new and legacy records', () => {
+  const fields = { facilityName: '動物園A', facilityType: '動物園', visitDate: '2026-06-05' };
+  const entries = [
+    operation('visit', { ...fields, notes: '訪問の備考' }),
+    operation('observation', { ...fields, animalName: 'イルカ', notes: '観察の備考' }),
+    operation('missed', { ...fields, animalName: 'アザラシ', notes: '' }),
+    operation('photo', { animalName: 'イルカ', photo: 'data:image/jpeg;base64,xxx' }),
+    ...legacyRows({ local: {
+      zoo_animal_records: [{ id: 'r1', animalName: 'ペンギン', order: 'ペンギン目', visits: [
+        { facilityName: '動物園A', facilityType: '動物園', visitDate: '2026-06-05', notes: '' },
+        { facilityName: '水族館B', facilityType: '水族館', visitDate: '2026-07-01', notes: '' },
+      ] }],
+      zoo_facility_visits: [{ id: 'f1', facilityName: '動物園A', facilityType: '動物園', visitDates: ['2026-06-05', '2026-08-01'] }],
+      zoo_missed_records: [{ id: 'm1', animalName: 'カバ', facilityName: '動物園A', facilityType: '動物園', visitDate: '2026-06-05' }],
+    } }),
+  ];
+  // 日付と施設名を変え、イルカを見られなかったへ、アザラシを見たへ切り替え、カバを消してキリンを足す。
+  const result = editVisitEntries(entries, fields, {
+    facilityName: '動物園A・新館', facilityType: '動物園', visitDate: '2026-06-06',
+    seen: ['ペンギン', 'アザラシ', 'キリン'], missed: ['イルカ'],
+  });
+  const kept = entries.filter(entry => !result.removeIds.includes(entry.id));
+  const finalEntries = [...kept, ...result.changed];
+  const view = project(finalEntries);
+  assert.equal(view.visits.has(key('動物園A', '2026-06-05')), false);
+  const visit = view.visits.get(key('動物園A・新館', '2026-06-06'));
+  assert.deepEqual([...visit.animals.values()].map(animal => animal.name).sort(), ['アザラシ', 'キリン', 'ペンギン']);
+  assert.deepEqual([...visit.missed.values()].map(row => row.name), ['イルカ']);
+  assert.deepEqual(visit.notes, ['訪問の備考']);
+  // 他の訪問・写真・分類は壊れない。
+  assert(view.visits.get(key('水族館B', '2026-07-01')).animals.has('ペンギン'));
+  assert(view.visits.get(key('動物園A', '2026-08-01')));
+  assert.equal(view.animals.get('イルカ').photo, 'data:image/jpeg;base64,xxx');
+  assert.equal(view.animals.get('ペンギン').taxonomy.order, 'ペンギン目');
+  // 編集後もバックアップとして読み戻せる。
+  const backup = { format: 'zooaqua-field-guide', version: 2, entries: finalEntries };
+  assert.equal(parseBackup(backup).length, finalEntries.length);
+  // 同じ内容で再度編集しても増殖しない。
+  const again = editVisitEntries(finalEntries,
+    { facilityName: '動物園A・新館', visitDate: '2026-06-06' },
+    { facilityName: '動物園A・新館', facilityType: '動物園', visitDate: '2026-06-06',
+      seen: ['ペンギン', 'アザラシ', 'キリン'], missed: ['イルカ'] });
+  assert.deepEqual(again.changed, []);
+  assert.deepEqual(again.removeIds, []);
+});
+
+test('rejects invalid visit edits', () => {
+  const fields = { facilityName: '動物園A', facilityType: '動物園', visitDate: '2026-06-05' };
+  const entries = [operation('observation', { ...fields, animalName: 'イルカ', notes: '' })];
+  assert.throws(() => editVisitEntries(entries, fields, { ...fields, facilityName: ' ', seen: [], missed: [] }), /施設名/);
+  assert.throws(() => editVisitEntries(entries, fields, { ...fields, visitDate: '', seen: [], missed: [] }), /訪問日/);
+  assert.throws(() => editVisitEntries(entries, fields, { ...fields, seen: ['イルカ'], missed: ['イルカ'] }), /両方/);
+  assert.throws(() => editVisitEntries(entries, { facilityName: '動物園Z', visitDate: '2026-01-01' },
+    { ...fields, seen: [], missed: [] }), /見つかりません/);
 });

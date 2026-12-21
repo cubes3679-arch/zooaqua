@@ -1,6 +1,6 @@
-import { key, normalizeName, normalizeSearchName, matchesSearch, renameEntries, ordered, project, ranks, missingTaxonomy, parseBackup, backupSummary } from './model.mjs?v=29';
-import { migrateLocal, openDatabase, operation, putEntries, replaceEntries, readEntries, readLegacyCloud, saveTaxonomyCandidates, readTaxonomyLookup, writeTaxonomyLookup } from './storage.mjs?v=29';
-import { lookup, ocrWorker, readSign, speciesPhoto } from './recognition.mjs?v=29';
+import { key, normalizeName, normalizeSearchName, matchesSearch, renameEntries, editVisitEntries, ordered, project, ranks, missingTaxonomy, parseBackup, backupSummary } from './model.mjs?v=30';
+import { migrateLocal, openDatabase, operation, putEntries, replaceEntries, readEntries, readLegacyCloud, saveTaxonomyCandidates, readTaxonomyLookup, writeTaxonomyLookup } from './storage.mjs?v=30';
+import { lookup, ocrWorker, readSign, speciesPhoto } from './recognition.mjs?v=30';
 
 const $ = id => document.getElementById(id);
 const nodes = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -123,6 +123,79 @@ function startAt(visit, mode) {
   $('visit-notes').value = '';
   reviewStatus();
 }
+function showVisitEditor(visit) {
+  const target = $('detail-content');
+  const seenNames = [...visit.animals.values()].sort((a, b) => compare(a.name, b.name)).map(animal => animal.name);
+  const missedNames = [...visit.missed.values()].sort((a, b) => compare(a.name, b.name)).map(row => row.name);
+  target.replaceChildren(el('h2', '訪問・観察履歴を編集'));
+  const form = el('form');
+  const place = el('input');
+  place.value = visit.facility.name;
+  place.required = true;
+  const placeLabel = el('label', '施設名');
+  placeLabel.append(place);
+  const type = el('select');
+  type.append(new Option('選択', ''), new Option('動物園'), new Option('水族館'));
+  type.value = visit.facility.types.length === 1 ? visit.facility.types[0] : '';
+  type.required = true;
+  const typeLabel = el('label', '施設区分');
+  typeLabel.append(type);
+  const date = el('input');
+  date.type = 'date';
+  date.value = visit.date;
+  date.required = true;
+  const dateLabel = el('label', '訪問日');
+  dateLabel.append(date);
+  const seen = el('textarea');
+  seen.rows = Math.min(12, Math.max(3, seenNames.length + 1));
+  seen.value = seenNames.join('\n');
+  const seenLabel = el('label', '見た生き物（1行に1件）');
+  seenLabel.append(seen, el('small', '行を消すと、この訪問で見た記録が消えます。見られなかった方へ移すと切り替わります。'));
+  const missed = el('textarea');
+  missed.rows = Math.min(8, Math.max(3, missedNames.length + 1));
+  missed.value = missedNames.join('\n');
+  const missedLabel = el('label', '見られなかった生き物（1行に1件）');
+  missedLabel.append(missed);
+  const status = el('p', '');
+  status.setAttribute('role', 'status');
+  const submit = el('button', 'この訪問の編集を保存');
+  form.append(placeLabel, typeLabel, dateLabel, seenLabel, missedLabel, submit, status);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const lines = input => input.value.split('\n').map(name => name.trim()).filter(Boolean);
+    const changes = {
+      facilityName: place.value.trim(), facilityType: type.value, visitDate: date.value,
+      seen: lines(seen), missed: lines(missed),
+    };
+    let result;
+    try {
+      result = editVisitEntries(entries, { facilityName: visit.facility.name, visitDate: visit.date }, changes);
+    } catch (error) {
+      status.textContent = error.message;
+      return;
+    }
+    const removed = [...result.removedSeen, ...result.removedMissed];
+    const mergeTarget = view.visits.get(key(normalizeName(changes.facilityName), changes.visitDate));
+    const merging = mergeTarget && mergeTarget.id !== visit.id;
+    const warnings = [];
+    if (removed.length) warnings.push(`次の記録をこの訪問から消します：${removed.join('、')}`);
+    if (merging) warnings.push('同じ施設・日付の訪問が既にあるため、そちらへ統合されます。');
+    if (warnings.length && !confirm(warnings.join('\n') + '\n保存しますか？')) return;
+    submit.disabled = true;
+    try {
+      if (result.changed.length || result.removeIds.length) await commit(result.changed, result.removeIds);
+      if ($('detail').open) $('detail').close();
+      message(`訪問を保存しました（${changes.facilityName} ${changes.visitDate}、見た${changes.seen.length}種・見られなかった${changes.missed.length}種）。`);
+    } catch {
+      status.textContent = '保存できませんでした。端末の空き容量を確認してください。';
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  target.append(form);
+  if (!$('detail').open) $('detail').showModal();
+}
 function renderPlaces() {
   const places = [...view.facilities.values()].filter(place => place.id).sort((a, b) => compare(a.name, b.name));
   $('place-list').replaceChildren(...places.map(place => new Option(place.name)));
@@ -154,7 +227,7 @@ function renderPlaces() {
         }
       }
       const actions = el('div', null, 'inline');
-      actions.append(button('観察を追加', () => startAt(visit, 'manual')), button('見られなかった生き物を追加', () => startAt(visit, 'missed')));
+      actions.append(button('この訪問を編集', () => showVisitEditor(visit)), button('観察を追加', () => startAt(visit, 'manual')), button('見られなかった生き物を追加', () => startAt(visit, 'missed')));
       session.append(actions);
       group.append(session);
     }
@@ -310,6 +383,7 @@ function showAnimal(id, saved = false, suggestions = {}) {
     const history = el('div', null, 'panel');
     history.append(el('strong', [row.visit.date || '日付不明', row.visit.facility.name || '施設不明', observationLabel(item, row.visit.id)].join(' · ')));
     notesTo(history, row.notes);
+    history.append(button('この訪問を編集', () => showVisitEditor(row.visit)));
     target.append(history);
   }
   const unresolved = view.unresolved.filter(record => normalizeName(record.animalName) === id);

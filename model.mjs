@@ -217,6 +217,165 @@ export function renameEntries(entries, oldName, newName) {
   return { changed: deduplicated, removeIds: removeIds.filter(id => !keptIds.has(id)) };
 }
 
+// 訪問（施設×日付）の編集。施設名・区分・訪問日と、その訪問で見た／
+// 見られなかった生き物の一覧を書き換えた新しいエントリと、消すべき旧IDを返す。
+// 旧記録（legacy）の visits 配列や facility_visits の日付一覧も含めて追随させる。
+// 元のエントリ自体は変更しない。写真・分類・野生記録は触らない。
+export function editVisitEntries(entries, target, changes) {
+  const oldFacility = normalizeName(target.facilityName);
+  const oldDate = target.visitDate ?? '';
+  const facilityName = normalizeName(changes.facilityName);
+  const facilityType = changes.facilityType;
+  const visitDate = changes.visitDate;
+  if (!facilityName) throw new Error('施設名を入力してください。');
+  if (!types.includes(facilityType)) throw new Error('施設区分を選んでください。');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(visitDate ?? '')) throw new Error('訪問日を入力してください。');
+  const cleanList = list => [...new Map((list ?? []).map(name => canonicalName(name)).filter(Boolean)
+    .map(name => [normalizeName(name), name])).values()];
+  const seen = cleanList(changes.seen);
+  const missed = cleanList(changes.missed);
+  const overlap = seen.filter(name => missed.some(row => normalizeName(row) === normalizeName(name)));
+  if (overlap.length) throw new Error(`「${overlap[0]}」が見た・見られなかったの両方に入っています。どちらか一方にしてください。`);
+
+  const visit = project(entries).visits.get(key(oldFacility, oldDate));
+  if (!visit) throw new Error('編集する訪問が見つかりませんでした。画面を開き直してください。');
+  const currentSeen = [...visit.animals.values()].map(animal => animal.name);
+  const currentMissed = [...visit.missed.values()].map(row => row.name);
+  const inList = (list, name) => list.some(row => normalizeName(row) === normalizeName(canonicalName(name)));
+  const removedSeen = currentSeen.filter(name => !inList(seen, name));
+  const removedMissed = currentMissed.filter(name => !inList(missed, name));
+  const addedSeen = seen.filter(name => !inList(currentSeen, name));
+  const addedMissed = missed.filter(name => !inList(currentMissed, name));
+
+  const matches = (name, date) => normalizeName(name) === oldFacility && (date ?? '') === oldDate;
+  const changed = [];
+  const removeIds = [];
+  const keptIds = new Set();
+  const pushLegacy = (entry, record) => {
+    const canonicalRecord = canonical(record);
+    const updated = { ...entry, record: canonicalRecord, id: key('legacy', entry.collection, canonicalRecord) };
+    if (updated.id === entry.id) { keptIds.add(entry.id); return; }
+    removeIds.push(entry.id);
+    changed.push(updated);
+  };
+  // storage.mjs の operation() と同じIDの作り方。
+  const operationId = (kind, animalName, notes) =>
+    key(kind, normalizeName(facilityName), facilityType, visitDate, animalName, notes);
+
+  for (const entry of entries) {
+    if (entry.kind === 'visit' || entry.kind === 'observation' || entry.kind === 'missed') {
+      if (!matches(entry.facilityName, entry.visitDate)) { keptIds.add(entry.id); continue; }
+      if (entry.kind === 'observation' && inList(removedSeen, entry.animalName)) { removeIds.push(entry.id); continue; }
+      if (entry.kind === 'missed' && inList(removedMissed, entry.animalName)) { removeIds.push(entry.id); continue; }
+      const updated = {
+        ...entry, facilityName, facilityType, visitDate,
+        id: operationId(entry.kind, entry.animalName, entry.notes),
+      };
+      if (updated.id === entry.id) { keptIds.add(entry.id); continue; }
+      removeIds.push(entry.id);
+      changed.push(updated);
+      continue;
+    }
+    if (entry.kind !== 'legacy') { keptIds.add(entry.id); continue; }
+    const record = JSON.parse(JSON.stringify(entry.record));
+    if (entry.collection === 'records') {
+      let touched = false;
+      if (record.visits && typeof record.visits === 'object') {
+        const rows = Array.isArray(record.visits) ? record.visits : Object.values(record.visits);
+        const next = [];
+        for (const row of rows) {
+          if (!row || !matches(row.facilityName, row.visitDate)) { next.push(row); continue; }
+          touched = true;
+          if (inList(removedSeen, record.animalName)) continue;
+          next.push({ ...row, facilityName, facilityType, visitDate });
+        }
+        if (touched) record.visits = next;
+      } else if (record.facilityNames?.length || record.visitDates?.length || record.facilityName || record.visitDate) {
+        const names = record.facilityNames ?? (record.facilityName ? [record.facilityName] : []);
+        const dates = record.visitDates ?? (record.visitDate ? [record.visitDate] : []);
+        if (names.length > 1 && dates.length > 1) {
+          if (names.some(name => normalizeName(name) === oldFacility) && dates.includes(oldDate)) {
+            throw new Error(`「${record.animalName}」の旧記録は施設と日付の対応が分からないため、この訪問の編集では書き換えられません。`);
+          }
+        } else {
+          const pairs = oldObservations(record);
+          if (pairs.some(row => matches(row.facilityName, row.visitDate))) {
+            touched = true;
+            const next = pairs.flatMap(row => {
+              if (!matches(row.facilityName, row.visitDate)) return [row];
+              return inList(removedSeen, record.animalName) ? [] : [{ ...row, facilityName, facilityType, visitDate }];
+            });
+            record.facilityNames = next.map(row => row.facilityName);
+            record.visitDates = next.map(row => row.visitDate);
+            delete record.facilityName;
+            delete record.visitDate;
+          }
+        }
+      }
+      if (touched) pushLegacy(entry, record); else keptIds.add(entry.id);
+      continue;
+    }
+    if (entry.collection === 'facility_visits') {
+      const dates = Object.values(record.visitDates ?? (record.visitDate ? [record.visitDate] : []));
+      if (normalizeName(record.facilityName) !== oldFacility || !dates.includes(oldDate)) {
+        keptIds.add(entry.id);
+        continue;
+      }
+      const remaining = dates.filter(date => date !== oldDate);
+      if (!remaining.length && normalizeName(facilityName) === oldFacility
+        && record.facilityType === facilityType && visitDate === oldDate) {
+        keptIds.add(entry.id);
+        continue;
+      }
+      removeIds.push(entry.id);
+      if (remaining.length) {
+        pushLegacy(entry, { ...record, visitDates: remaining });
+        // pushLegacy が旧IDを再度積むことがあるため、後で重複を取り除く。
+        changed.push({
+          ...entry,
+          record: canonical({ ...record, facilityName, facilityType, visitDates: [visitDate], notes: '' }),
+          id: key('legacy', entry.collection, canonical({ ...record, facilityName, facilityType, visitDates: [visitDate], notes: '' })),
+        });
+      } else {
+        const { visitDate: _oldVisitDate, ...rest } = record;
+        pushLegacy(entry, { ...rest, facilityName, facilityType, visitDates: [visitDate] });
+      }
+      continue;
+    }
+    if (entry.collection === 'missed_records') {
+      if (!matches(record.facilityName, record.visitDate)) { keptIds.add(entry.id); continue; }
+      if (inList(removedMissed, record.animalName)) { removeIds.push(entry.id); continue; }
+      pushLegacy(entry, { ...record, facilityName, facilityType, visitDate });
+      continue;
+    }
+    keptIds.add(entry.id);
+  }
+
+  for (const [kind, names] of [['observation', addedSeen], ['missed', addedMissed]]) {
+    for (const animalName of names) {
+      changed.push({
+        id: operationId(kind, animalName, ''), kind,
+        facilityName, facilityType, visitDate, animalName, notes: '',
+      });
+    }
+  }
+  // 見た生き物を全部消しても訪問自体は残るよう、訪問の記録を1件用意する。
+  const visitEntry = {
+    id: operationId('visit', undefined, ''), kind: 'visit',
+    facilityName, facilityType, visitDate, notes: '',
+  };
+  if (!keptIds.has(visitEntry.id) && !changed.some(entry => entry.id === visitEntry.id)) changed.push(visitEntry);
+
+  const deduplicated = [...new Map(changed.map(entry => [entry.id, entry])).values()]
+    .filter(entry => !keptIds.has(entry.id));
+  const finalIds = new Set([...keptIds, ...deduplicated.map(entry => entry.id)]);
+  return {
+    changed: deduplicated,
+    removeIds: [...new Set(removeIds)].filter(id => !finalIds.has(id)),
+    removedSeen, removedMissed, addedSeen, addedMissed,
+  };
+}
+
 export function missingTaxonomy(animal, offered) {
   return Object.fromEntries(Object.keys(ranks)
     .filter(field => !animal.taxonomy[field] && (animal.variants[field]?.length ?? 0) <= 1)
