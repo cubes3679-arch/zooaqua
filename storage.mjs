@@ -1,4 +1,4 @@
-import { legacyRows, sources, key, normalizeName, missingTaxonomy, project, ranks } from './model.mjs?v=28';
+import { legacyRows, sources, key, normalizeName, missingTaxonomy, project, ranks } from './model.mjs?v=29';
 
 export function openDatabase() {
   return new Promise((resolve, reject) => {
@@ -24,6 +24,19 @@ export function putEntries(db, entries) {
     for (const entry of entries) store.put(entry);
     transaction.oncomplete = resolve;
     transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+// 旧IDの削除と新エントリの保存を1つのトランザクションで行う（名前変更用）。
+export function replaceEntries(db, removeIds, entries) {
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('entries', 'readwrite');
+    const store = transaction.objectStore('entries');
+    for (const id of removeIds) store.delete(id);
+    for (const entry of entries) store.put(entry);
+    transaction.oncomplete = resolve;
+    transaction.onabort = () => reject(transaction.error);
+    transaction.onerror = () => reject(transaction.error);
   });
 }
 

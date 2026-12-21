@@ -17,6 +17,20 @@ export function normalizeSearchName(value) {
 
 export const key = (...parts) => JSON.stringify(parts);
 
+// 表記ゆれ・別名は表示時にこの名前へまとめる。元の記録は消さない。
+export const aliases = { 'ピグミーゴート': 'ヤギ（ピグミーゴート）', 'ホルスタイン': 'ウシ（ホルスタイン）', 'ホンドフクロウ': 'フクロウ', 'テンジクネズミ（モルモット）': 'モルモット', 'モルモット（テンジクネズミ）': 'モルモット', 'アミメキリン': 'キリン', 'オグロプレーリードッグ': 'プレーリードッグ', 'レッサーパンダ': 'シセンレッサーパンダ', 'ハリスホーク': 'モモアカノスリ' };
+export const canonicalName = value => {
+  const name = normalizeName(value);
+  return aliases[name] ?? name;
+};
+// 検索では別名でも引けるようにする（例: ハリスホーク → モモアカノスリ）。
+export function matchesSearch(name, search) {
+  if (!search) return true;
+  if (normalizeSearchName(name).includes(search)) return true;
+  return Object.entries(aliases).some(([alias, canonical]) =>
+    canonical === name && normalizeSearchName(alias).includes(search));
+}
+
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === 'object') {
@@ -67,8 +81,7 @@ export function project(entries) {
   const facilities = new Map();
   const visits = new Map();
   const unresolved = [];
-  const aliases = { 'ピグミーゴート': 'ヤギ（ピグミーゴート）', 'ホルスタイン': 'ウシ（ホルスタイン）', 'ホンドフクロウ': 'フクロウ', 'テンジクネズミ（モルモット）': 'モルモット', 'モルモット（テンジクネズミ）': 'モルモット', 'アミメキリン': 'キリン', 'オグロプレーリードッグ': 'プレーリードッグ', 'レッサーパンダ': 'シセンレッサーパンダ' };
-  const animal = rawName => { const name = aliases[rawName] ?? rawName; return fillMap(animals, normalizeName(name), () => ({
+  const animal = rawName => { const name = aliases[normalizeName(rawName)] ?? rawName; return fillMap(animals, normalizeName(name), () => ({
     id: normalizeName(name), name, taxonomy: {}, variants: {}, observations: new Map(), photo: null,
   })); };
   const facility = (name, type) => {
@@ -96,7 +109,7 @@ export function project(entries) {
   }
   function miss(record) {
     const session = visit(record);
-    const name = aliases[record.animalName] ?? record.animalName;
+    const name = aliases[normalizeName(record.animalName)] ?? record.animalName;
     const id = normalizeName(name);
     const item = fillMap(session.missed, id, () => ({ name, notes: [], labels: [] }));
     addValue(item.notes, record.notes);
@@ -154,6 +167,56 @@ export function project(entries) {
 export const ordered = observations =>
   [...observations.values()].sort((a, b) => (a.visit.date || '9999').localeCompare(b.visit.date || '9999'));
 
+// 登録済み生き物の名前変更。観察・分類・写真・見られなかった記録・旧記録の
+// すべてで名前を書き換えた新しいエントリと、消すべき旧IDを返す。
+// 元のエントリ自体は変更しない。訪問履歴（visit / facility_visits）は触らない。
+export function renameEntries(entries, oldName, newName) {
+  const from = canonicalName(oldName);
+  const to = normalizeName(newName);
+  if (!to) throw new Error('名前を入力してください。');
+  if (canonicalName(to) !== to) {
+    throw new Error(`「${to}」は「${canonicalName(to)}」としてまとめられている名前です。「${canonicalName(to)}」と入力してください。`);
+  }
+  if (to === from) return { changed: [], removeIds: [] };
+  const referencedName = entry => entry.kind === 'legacy' ? entry.record?.animalName : entry.animalName;
+  // 変更先の名前で既に別の生き物が登録されていたら、勝手に統合しない。
+  // 見られなかった記録だけにある名前への変更は許可する（その記録も新しい名前に寄る）。
+  const conflict = entries.some(entry => {
+    if (entry.kind === 'missed' || entry.collection === 'missed_records') return false;
+    const name = referencedName(entry);
+    return name && canonicalName(name) === to;
+  });
+  if (conflict) throw new Error(`「${to}」は既に別の生き物として登録されています。統合はできないので、別の名前にしてください。`);
+  const changed = [];
+  const removeIds = [];
+  for (const entry of entries) {
+    const name = referencedName(entry);
+    if (!name || canonicalName(name) !== from) continue;
+    let updated;
+    if (entry.kind === 'legacy') {
+      const record = canonical({ ...entry.record, animalName: to });
+      updated = { ...entry, record, id: key('legacy', entry.collection, record) };
+    } else if (entry.kind === 'photo') {
+      updated = { ...entry, animalName: to, id: key('photo', normalizeName(to)) };
+    } else if (entry.kind === 'species') {
+      updated = { ...entry, animalName: to };
+    } else {
+      // observation / missed: IDの作り方は storage.mjs の operation() と同じにする。
+      updated = {
+        ...entry,
+        animalName: to,
+        id: key(entry.kind, normalizeName(entry.facilityName), entry.facilityType, entry.visitDate, to, entry.notes),
+      };
+    }
+    if (updated.id !== entry.id) removeIds.push(entry.id);
+    changed.push(updated);
+  }
+  // 別名の記録同士が同じIDに寄った場合は1件にまとめる。
+  const deduplicated = [...new Map(changed.map(entry => [entry.id, entry])).values()];
+  const keptIds = new Set(deduplicated.map(entry => entry.id));
+  return { changed: deduplicated, removeIds: removeIds.filter(id => !keptIds.has(id)) };
+}
+
 export function missingTaxonomy(animal, offered) {
   return Object.fromEntries(Object.keys(ranks)
     .filter(field => !animal.taxonomy[field] && (animal.variants[field]?.length ?? 0) <= 1)
@@ -175,7 +238,8 @@ function validBackupEntry(entry) {
     return isText(entry.animalName) && isRecord(entry.taxonomy)
       && Object.values(entry.taxonomy).every(isOptionalText);
   }
-  if (entry.kind === 'photo') return isText(entry.animalName) && isText(entry.photo);
+  // photo: null は「写真を削除した」記録として保存される。
+  if (entry.kind === 'photo') return isText(entry.animalName) && (isText(entry.photo) || entry.photo === null);
   if (!isText(entry.facilityName) || !types.includes(entry.facilityType)
     || !isText(entry.visitDate) || !isOptionalText(entry.notes)) return false;
   return entry.kind === 'visit' || isText(entry.animalName);

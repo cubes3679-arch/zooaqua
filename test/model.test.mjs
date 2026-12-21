@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { backupSummary, key, legacyRows, normalizeName, ordered, parseBackup, project, sources } from '../model.mjs';
+import { backupSummary, canonicalName, key, legacyRows, matchesSearch, normalizeName, normalizeSearchName, ordered, parseBackup, project, renameEntries, sources } from '../model.mjs';
 import { nameCandidates } from '../recognition.mjs';
 import { operation } from '../storage.mjs';
 
@@ -112,4 +112,53 @@ test('validates JSON backups, including missed entries, before import', () => {
     { ...backup, entries: [{ ...missed, facilityType: '植物園' }] },
     { ...backup, entries: [{ id: 'x', kind: 'legacy', collection: 'unknown', record: {} }] },
   ]) assert.throws(() => parseBackup(invalid), /確認できませんでした/);
+});
+
+test('renames a creature across observations, taxonomy, photo, missed and legacy records', () => {
+  const fields = { facilityName: '動物園A', facilityType: '動物園', visitDate: '2026-06-05' };
+  const entries = [
+    operation('visit', { ...fields, notes: '訪問の備考' }),
+    operation('observation', { ...fields, animalName: 'ハリスホーク', notes: '観察の備考' }),
+    operation('missed', { ...fields, visitDate: '2026-06-06', animalName: 'ハリスホーク', notes: '' }),
+    { id: 'species-1', kind: 'species', animalName: 'ハリスホーク', taxonomy: { order: 'タカ目', family: 'タカ科' } },
+    operation('photo', { animalName: 'ハリスホーク', photo: 'data:image/jpeg;base64,xxx' }),
+    ...legacyRows({ local: { zoo_wild_records: [{ id: 'w1', animalName: 'ハリスホーク', location: '河川敷' }] } }),
+    operation('observation', { ...fields, animalName: 'イルカ', notes: '' }),
+  ];
+  // ハリスホークは別名としてモモアカノスリにまとめられ、どちらの名前でも検索できる。
+  assert.equal(canonicalName('ハリスホーク'), 'モモアカノスリ');
+  assert(matchesSearch('モモアカノスリ', normalizeSearchName('ハリスホーク')));
+  const { changed, removeIds } = renameEntries(entries, 'モモアカノスリ', 'モモアカノスリ改');
+  const kept = entries.filter(entry => !removeIds.includes(entry.id) && !changed.some(row => row.id === entry.id));
+  const view = project([...kept, ...changed]);
+  const animal = view.animals.get('モモアカノスリ改');
+  assert(animal);
+  assert.equal(animal.observations.size, 1);
+  assert.deepEqual(ordered(animal.observations)[0].notes, ['観察の備考']);
+  assert.equal(animal.taxonomy.family, 'タカ科');
+  assert.equal(animal.photo, 'data:image/jpeg;base64,xxx');
+  assert(view.visits.get(key('動物園A', '2026-06-06')).missed.has('モモアカノスリ改'));
+  assert(view.animals.has('イルカ'));
+  assert.equal(view.visits.get(key('動物園A', '2026-06-05')).notes[0], '訪問の備考');
+  // 書き換えた記録はそのままバックアップとして読み戻せる。
+  const backup = { format: 'zooaqua-field-guide', version: 2, entries: [...kept, ...changed] };
+  assert.equal(parseBackup(backup).length, backup.entries.length);
+});
+
+test('rejects empty, alias and duplicate names when renaming', () => {
+  const entries = [operation('observation', {
+    facilityName: '動物園A', facilityType: '動物園', visitDate: '2026-06-05', animalName: 'イルカ', notes: '',
+  })];
+  assert.throws(() => renameEntries(entries, 'イルカ', '  '), /名前を入力/);
+  assert.throws(() => renameEntries(entries, 'イルカ', 'ホンドフクロウ'), /フクロウ.*まとめられている/);
+  assert.throws(() => renameEntries([
+    ...entries,
+    operation('observation', {
+      facilityName: '動物園A', facilityType: '動物園', visitDate: '2026-06-05', animalName: 'アザラシ', notes: '',
+    }),
+  ], 'イルカ', 'アザラシ'), /既に別の生き物/);
+  assert.deepEqual(renameEntries(entries, 'イルカ', 'イルカ'), { changed: [], removeIds: [] });
+  // 写真を削除した記録（photo: null）を含むバックアップも読み込める。
+  const deleted = operation('photo', { animalName: 'イルカ', photo: null });
+  assert.equal(parseBackup({ format: 'zooaqua-field-guide', version: 2, entries: [deleted] }).length, 1);
 });

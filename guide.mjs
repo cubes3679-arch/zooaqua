@@ -1,6 +1,6 @@
-import { key, normalizeName, normalizeSearchName, ordered, project, ranks, missingTaxonomy, parseBackup, backupSummary } from './model.mjs?v=28';
-import { migrateLocal, openDatabase, operation, putEntries, readEntries, readLegacyCloud, saveTaxonomyCandidates, readTaxonomyLookup, writeTaxonomyLookup } from './storage.mjs?v=28';
-import { lookup, ocrWorker, readSign, speciesPhoto } from './recognition.mjs?v=28';
+import { key, normalizeName, normalizeSearchName, matchesSearch, renameEntries, ordered, project, ranks, missingTaxonomy, parseBackup, backupSummary } from './model.mjs?v=29';
+import { migrateLocal, openDatabase, operation, putEntries, replaceEntries, readEntries, readLegacyCloud, saveTaxonomyCandidates, readTaxonomyLookup, writeTaxonomyLookup } from './storage.mjs?v=29';
+import { lookup, ocrWorker, readSign, speciesPhoto } from './recognition.mjs?v=29';
 
 const $ = id => document.getElementById(id);
 const nodes = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -86,7 +86,7 @@ function renderGuide() {
   const facility = $('filter-facility').value;
   const filtered = [...view.animals.values()].filter(animal =>
     (animal.observations.size > 0 || view.unresolved.some(record => normalizeName(record.animalName) === animal.id)) &&
-    normalizeSearchName(animal.name).includes(search) &&
+    matchesSearch(animal.name, search) &&
     Object.keys(ranks).every(field => !$('filter-' + field).value || animal.taxonomy[field] === $('filter-' + field).value) &&
     (!facility || [...animal.observations.values()].some(observation => observation.visit.facility.id === facility))
   ).sort((a, b) => compare(a.name, b.name));
@@ -247,21 +247,26 @@ function showAnimal(id, saved = false, suggestions = {}) {
   }
   const taxonomy = taxonomyFields({ ...item.taxonomy, ...suggestions }, item.variants);
   const form = el('form');
+  const nameInput = el('input');
+  nameInput.value = item.name;
+  nameInput.required = true;
+  const nameLabel = el('label', '和名（名前）');
+  nameLabel.append(nameInput, el('small', '名前を変えると、観察履歴・写真・見られなかった記録の名前も一緒に変わります。')); 
   const photo = el('input');
   photo.type = 'file';
   photo.accept = 'image/*';
   const photoLabel = el('label', '自分で撮影した写真（1枚）');
   photoLabel.append(photo);
-  const status = el('p', saved ? '分類・写真を保存しました。' : '');
+  const status = el('p', saved ? '名前・分類・写真を保存しました。' : '');
   status.setAttribute('role', 'status');
-  const submit = el('button', '分類・写真を保存');
-  const find = button('分類を検索', () => fillTaxonomy({ value: item.name }, taxonomy, status));
+  const submit = el('button', '名前・分類・写真を保存');
+  const find = button('分類を検索', () => fillTaxonomy({ value: nameInput.value.trim() || item.name }, taxonomy, status));
   const removal = el('input');
   removal.type = 'checkbox';
   const removeLabel = el('label', '写真を削除', 'inline');
   removeLabel.prepend(removal);
   if (Object.keys(suggestions).length) form.append(el('p', '候補を編集欄に入れました。内容を確認して保存してください。'));
-  form.append(taxonomy.group, find, photoLabel);
+  form.append(nameLabel, taxonomy.group, find, photoLabel);
   if (item.photo) form.append(removeLabel);
   form.append(submit, status);
   form.addEventListener('submit', async event => {
@@ -269,17 +274,31 @@ function showAnimal(id, saved = false, suggestions = {}) {
     if (submit.disabled) return;
     submit.disabled = true;
     try {
+      const newName = normalizeName(nameInput.value);
+      if (!newName) {
+        status.textContent = '名前を入力してください。';
+        return;
+      }
+      let renamed;
+      try {
+        renamed = renameEntries(entries, item.name, newName);
+      } catch (error) {
+        status.textContent = error.message;
+        return;
+      }
       const changed = Object.fromEntries(Object.entries(taxonomy.values()).filter(([field, value]) => value !== (item.taxonomy[field] ?? '')));
       const edits = [];
-      if (Object.keys(changed).length) edits.push(operation('species', { animalName: item.name, taxonomy: changed }));
+      if (Object.keys(changed).length) edits.push(operation('species', { animalName: newName, taxonomy: changed }));
       if (photo.files[0] || removal.checked) {
         edits.push(operation('photo', {
-          animalName: item.name,
+          animalName: newName,
           photo: photo.files[0] ? await speciesPhoto(photo.files[0]) : null,
         }));
       }
-      if (edits.length) await commit(edits);
-      if ($('detail').open && $('detail-content').contains(form)) showAnimal(id, true);
+      if (renamed.changed.length || edits.length) {
+        await commit([...renamed.changed, ...edits], renamed.removeIds);
+      }
+      if ($('detail').open && $('detail-content').contains(form)) showAnimal(newName, true);
     } catch {
       status.textContent = '保存できませんでした。写真の形式や端末の空き容量を確認してください。';
     } finally {
@@ -316,9 +335,10 @@ async function refresh() {
   for (const detail of nodes('#places details')) detail.open = expanded.has(detail.dataset.place ?? detail.dataset.visit);
   renderStats();
 }
-async function commit(operations) {
+async function commit(operations, removeIds = []) {
   if (!db) throw new Error('端末の記録を開けませんでした。');
-  await putEntries(db, operations);
+  if (removeIds.length) await replaceEntries(db, removeIds, operations);
+  else await putEntries(db, operations);
   navigator.storage?.persist?.().catch(() => {});
   updates?.postMessage('changed');
   await refresh();
